@@ -1,0 +1,41 @@
+;; Route Optimization Engine
+(define-constant err-unauthorized (err u102))
+(define-constant err-not-found (err u101))
+(define-data-var shipment-nonce uint u0)
+(define-data-var driver-nonce uint u0)
+(define-map shipments { shipment-id: uint } { origin: (string-ascii 100), destination: (string-ascii 100), assigned-driver: (optional principal), status: (string-ascii 20), created-block: uint })
+(define-map drivers { driver-id: uint } { driver-address: principal, rating: uint, active-deliveries: uint, total-completed: uint })
+(define-map driver-locations { driver: principal } { latitude: int, longitude: int, last-updated: uint })
+(define-read-only (get-shipment (shipment-id uint))
+  (map-get? shipments { shipment-id: shipment-id }))
+(define-read-only (get-driver (driver-id uint))
+  (map-get? drivers { driver-id: driver-id }))
+(define-public (create-shipment (origin (string-ascii 100)) (destination (string-ascii 100)))
+  (let ((shipment-id (var-get shipment-nonce)))
+    (map-set shipments { shipment-id: shipment-id }
+      { origin: origin, destination: destination, assigned-driver: none, status: "PENDING", created-block: stacks-block-height })
+    (var-set shipment-nonce (+ shipment-id u1))
+    (ok shipment-id)))
+(define-public (register-driver)
+  (let ((driver-id (var-get driver-nonce)))
+    (map-set drivers { driver-id: driver-id }
+      { driver-address: tx-sender, rating: u100, active-deliveries: u0, total-completed: u0 })
+    (var-set driver-nonce (+ driver-id u1))
+    (ok driver-id)))
+(define-public (assign-shipment (shipment-id uint))
+  (let ((shipment (unwrap! (map-get? shipments { shipment-id: shipment-id }) err-not-found)))
+    (asserts! (is-none (get assigned-driver shipment)) err-unauthorized)
+    (map-set shipments { shipment-id: shipment-id }
+      (merge shipment { assigned-driver: (some tx-sender), status: "ASSIGNED" }))
+    (ok true)))
+(define-public (complete-delivery (shipment-id uint))
+  (let ((shipment (unwrap! (map-get? shipments { shipment-id: shipment-id }) err-not-found)))
+    (asserts! (is-eq (some tx-sender) (get assigned-driver shipment)) err-unauthorized)
+    (map-set shipments { shipment-id: shipment-id }
+      (merge shipment { status: "COMPLETED" }))
+    (ok true)))
+(define-public (update-location (latitude int) (longitude int))
+  (begin
+    (map-set driver-locations { driver: tx-sender }
+      { latitude: latitude, longitude: longitude, last-updated: stacks-block-height })
+    (ok true)))
